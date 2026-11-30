@@ -122,3 +122,57 @@ jobs:
           name: xnu-kernel
           path: out/
           if-no-files-found: warn
+
+      - name: "ARMv8.0 check (Kryo 260 Gold cores have no LSE, PAN or UAO)"
+        run: |
+          python3 - <<'PY'
+          import glob, struct, bisect, sys, collections
+          paths = [p for p in glob.glob('out/kernel.development.*') if '.link' not in p and '.dSYM' not in p and not p.endswith('.txt')]
+          path = paths[0]
+          d = open(path, 'rb').read()
+          ncmds = struct.unpack('<I', d[16:20])[0]
+          off, secs, sym = 32, [], None
+          for _ in range(ncmds):
+              cmd, size = struct.unpack('<II', d[off:off + 8])
+              if cmd == 0x19:
+                  nsects = struct.unpack('<I', d[off + 64:off + 68])[0]
+                  so = off + 72
+                  for _ in range(nsects):
+                      sn = d[so:so + 16].rstrip(b'\0').decode()
+                      addr, sz, fo = struct.unpack('<QQI', d[so + 32:so + 52])
+                      if sn in ('__text', '__hib_text', '__commpage_text') and sz:
+                          secs.append((addr, sz, fo))
+                      so += 80
+              elif cmd == 0x2:
+                  sym = struct.unpack('<IIII', d[off + 8:off + 24])
+              off += size
+          syms = []
+          so_, n, st, _ = sym
+          for i in range(n):
+              sx, ty, _, _, val = struct.unpack('<IBBHQ', d[so_ + i * 16:so_ + i * 16 + 16])
+              if ty & 0xe == 0xe and val:
+                  syms.append((val, d[st + sx:d.index(b'\0', st + sx)].decode(errors='replace')))
+          syms.sort()
+          addrs = [a for a, _ in syms]
+          found = collections.Counter()
+          where = collections.Counter()
+          for addr, sz, fo in secs:
+              for i, w in enumerate(struct.unpack('<%dI' % (sz // 4), d[fo:fo + sz // 4 * 4])):
+                  t = None
+                  if (w & 0x3F200C00) == 0x38200000: t = 'LSE atomic'
+                  elif (w & 0x3FA07C00) == 0x08A07C00: t = 'LSE cas'
+                  elif (w & 0xBFA07C00) == 0x08207C00: t = 'LSE casp'
+                  elif (w & 0xFFFFF0FF) == 0xD500409F: t = 'msr pan'
+                  elif (w & 0xFFFFF0FF) == 0xD500407F: t = 'msr uao'
+                  if t:
+                      found[t] += 1
+                      k = bisect.bisect_right(addrs, addr + 4 * i) - 1
+                      where[syms[k][1] if k >= 0 else '?'] += 1
+          print(path, dict(found))
+          for name, c in where.most_common(15):
+              print(' ', c, name)
+          if found:
+              print('::error::kernel contains ARMv8.1+ instructions that the gold cores cannot execute')
+              sys.exit(1)
+          print('ARMv8.0 check passed')
+          PY
