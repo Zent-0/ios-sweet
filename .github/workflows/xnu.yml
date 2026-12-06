@@ -125,6 +125,13 @@ jobs:
           ls -la out
           (cd out && shasum -a 256 kernel.* > SHA256SUMS) || true
 
+      - name: Build the RAM-disk init program (sweet-init)
+        continue-on-error: true
+        run: |
+          xcrun clang -target arm64-apple-ios16.0 -mcpu=cortex-a53 -c tools/sweet-init.S -o init.o
+          python3 tools/mkinit.py init.o out/sweet-init
+          ls -l out/sweet-init
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

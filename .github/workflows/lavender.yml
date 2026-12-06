@@ -49,7 +49,9 @@ jobs:
           echo "kernel: $K"
           ls -l "$K"
           python3 tools/mkadt.py lavender.adt --highmem
-          python3 tools/mkpayload.py "$K" lavender.adt payload.bin --cmdline "$CMDLINE"
+          RD=""
+          if [ -f xnu/out-ci/sweet-init ]; then RD="--ramdisk xnu/out-ci/sweet-init"; echo "ramdisk: sweet-init"; fi
+          python3 tools/mkpayload.py "$K" lavender.adt payload.bin $RD --cmdline "$CMDLINE"
           ls -l payload.bin
           shim/build-lavender.sh
           python3 tools/mkboot_xnu.py shim/out/Image payload.bin boot_xnu.img
