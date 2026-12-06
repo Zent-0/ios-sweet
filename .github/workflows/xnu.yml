@@ -49,14 +49,14 @@ jobs:
           # 12.5-14.3 use the top-level patches dir; ours go next to blacktop's
           cp xnu/patches/*.patch xnu/patches/*.sh dxb/patches/
           # libfirehose_kernel is built arm64e-only; the SWEET kernel is plain arm64.
-          # lavender: also build its arm64 slice for ARMv8.0 (-mcpu=cortex-a53), otherwise the default
+          # lavender: build only the arm64 slice, for ARMv8.0 (-mcpu=cortex-a53); otherwise the default
           # Apple CPU puts LSE atomics into the firehose code that gets linked into the kernel.
           python3 - <<'PY'
           p = 'dxb/build.sh'
           s = open(p).read()
           a = 'ARCHS="x86_64 arm64e" VALID_ARCHS="x86_64 arm64e"'
           assert s.count(a) == 1, s.count(a)
-          b = 'ARCHS="x86_64 arm64e arm64" VALID_ARCHS="x86_64 arm64e arm64" ' + "'OTHER_CFLAGS[arch=arm64]=$(inherited) -mcpu=cortex-a53'"
+          b = 'ARCHS="arm64" VALID_ARCHS="arm64" ' + "'OTHER_CFLAGS=$(inherited) -mcpu=cortex-a53'"
           open(p, 'w').write(s.replace(a, b))
           PY
           grep -n 'cortex-a53' dxb/build.sh
