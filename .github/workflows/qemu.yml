@@ -1,0 +1,63 @@
+name: qemu
+
+# Smoke-tests the newest successful xnu kernel in QEMU (no phone needed) and prints the decoded
+# screen text in the run summary. Uses the original (sweet) ADT in QEMU mode, not the lavender one.
+on:
+  workflow_dispatch:
+    inputs:
+      secs:
+        description: seconds to run QEMU
+        default: "240"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm llvm python3
+
+      - name: Fetch the newest successful xnu build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RUN=$(gh run list --workflow xnu.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          echo "xnu run: $RUN"
+          mkdir -p xnu/out-ci
+          gh run download "$RUN" -n xnu-kernel -D xnu/out-ci
+          ls -la xnu/out-ci
+
+      - name: Boot it in QEMU
+        run: |
+          K=$(find xnu/out-ci -maxdepth 1 -type f -name 'kernel.development*' ! -name '*.dSYM*' | head -1)
+          echo "kernel: $K"
+          python3 tools/mkadt.py /tmp/qemu.adt --qemu
+          RD=""
+          if [ -f xnu/out-ci/sweet-init ]; then RD="--ramdisk xnu/out-ci/sweet-init"; echo "ramdisk: sweet-init"; fi
+          python3 tools/mkpayload.py "$K" /tmp/qemu.adt /tmp/payload-qemu.bin $RD \
+            --cmdline 'debug=0xc serial=3 cpus=1 keepsyms=1 -enable_kprintf_spam -noprogress rd=md0'
+          python3 tools/qemu-sweet.py /tmp/payload-qemu.bin qemu_run --secs "${{ inputs.secs }}" --kernel "$K" || true
+          ls -la qemu_run
+          {
+            echo '## QEMU: decoded screen text (last 70 lines)'
+            echo '```'
+            tail -70 qemu_run/fb.txt 2>/dev/null || echo '(no fb.txt)'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          tail -40 qemu_run/fb.txt 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qemu-run
+          path: qemu_run/
+          if-no-files-found: warn
+          retention-days: 14
